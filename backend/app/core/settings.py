@@ -1,10 +1,10 @@
 """Application settings loaded from environment variables via pydantic-settings."""
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -32,7 +32,7 @@ class Settings(BaseSettings):
 
     # LiteLLM Model Routing (ALL LLM / vision / embedding calls go through LiteLLM)
     primary_llm: str = Field(default="")
-    fallback_llms: list[str] = Field(default_factory=list)
+    fallback_llms: Annotated[list[str], NoDecode] = Field(default_factory=list)
     judge_llm: str = Field(default="")
     vision_llm: str = Field(default="")
     embed_model: str = Field(default="")
@@ -41,10 +41,12 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     gemini_api_key: str = ""
 
-    # Qdrant Cloud (each chat gets its own collection, created only on PDF upload)
-    qdrant_url: str = ""
-    qdrant_api_key: str = ""
-    qdrant_collection_prefix: str = "patram_chat"
+    # Pinecone (each chat gets its own namespace/index, created only on PDF upload)
+    pinecone_api_key: str = ""
+    pinecone_index_name: str = "patram-pages"
+    pinecone_namespace_prefix: str = "patram_chat"
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
 
     # Neon Postgres
     database_url: str = ""

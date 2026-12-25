@@ -1,2 +1,2 @@
-"""Async Qdrant Cloud indexing, hybrid/semantic retrieval, and citation formatting."""
+"""Async Pinecone indexing (langchain-pinecone), retrieval, and citation formatting."""
 

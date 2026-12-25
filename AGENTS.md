@@ -35,12 +35,12 @@
 - **Agent & Orchestration:** LangChain v1, LangGraph v1
   - **MUST use `langchain.agents.create_agent`.**
   - **DO NOT use `create_react_agent`.**
-- **Vector Database:** Qdrant Cloud (`AsyncQdrantClient`)
+- **Vector Database:** Pinecone (`langchain-pinecone`, `AsyncPinecone`)
 - **Relational DB / Checkpointing:** Neon Postgres (`async psycopg`, `AsyncPostgresSaver`)
 - **Authentication & Tenant Isolation:**
   - **Authentication is required** on user-facing routes.
-  - One user has many chats; **each chat has its own Qdrant Cloud collection, created only when a PDF is uploaded.**
-  - **Users can never access another user's data** (enforce user ownership on every DB query, checkpoint `thread_id`, and Qdrant collection lookup).
+  - One user has many chats; **each chat has its own Pinecone namespace/index, created only when a PDF is uploaded.**
+  - **Users can never access another user's data** (enforce user ownership on every DB query, checkpoint `thread_id`, and Pinecone namespace/index lookup).
 - **Model Gateway:** LiteLLM (SDK and Router, via `langchain-litellm`)
   - **ALL** LLM, vision, and embedding calls **MUST** go through LiteLLM.
   - **SECURITY:** Pin a known-safe `litellm` version. **NEVER** use `1.82.7` or `1.82.8` (compromised PyPI supply-chain release on 2026-03-24).
@@ -60,7 +60,7 @@
 
 - **All I/O must be async:**
   - `async def` endpoints, services, and DB/vector/agent helpers
-  - `AsyncQdrantClient`
+  - `AsyncPinecone` (via `pinecone` / `langchain-pinecone`)
   - `AsyncPostgresSaver`
   - async `psycopg` (`psycopg.AsyncConnection` / `psycopg_pool.AsyncConnectionPool`)
   - `httpx.AsyncClient`
@@ -79,7 +79,7 @@ backend/
     api/          # FastAPI routers (e.g. /health, future ingestion & QA routes)
     agent/        # LangChain v1 create_agent & LangGraph v1 workflows
     ingestion/    # Document reader adapters (Patram 1.5, dev Gemini, Modal backup) & chunking
-    retrieval/    # Qdrant Cloud indexing, hybrid/semantic retrieval, citations
+    retrieval/    # Pinecone indexing (langchain-pinecone), hybrid/semantic retrieval, citations
     db/           # Neon Postgres async connection pool & AsyncPostgresSaver setup
     core/         # Settings (pydantic-settings), structured logging, shared helpers
 modal_app/        # Backup reader Modal app

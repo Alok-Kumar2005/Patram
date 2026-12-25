@@ -18,7 +18,8 @@ dependencies = [
     "langchain-litellm==0.12.0",
     # Security: NEVER use litellm 1.82.7 or 1.82.8 (compromised March 2026 PyPI release).
     "litellm==1.115.1",
-    "qdrant-client==1.21.0",
+    "langchain-pinecone==0.3.0",
+    "pinecone==8.1.2",
     "psycopg[binary,pool]==3.3.11",
 ]
 
