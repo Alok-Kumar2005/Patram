@@ -118,6 +118,24 @@ class VectorStore(Protocol):
         top_k: int = 100,
     ) -> list[dict[str, Any]]: ...
 
+    async def query_dense(
+        self,
+        *,
+        collection: str,
+        vector: Sequence[float],
+        top_k: int = 20,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+    async def query_sparse(
+        self,
+        *,
+        collection: str,
+        sparse_vector: dict[str, list[Any]],
+        top_k: int = 20,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]: ...
+
 
 class PineconeHybridStore:
     """Async Pinecone hybrid store using a serverless dotproduct index and per-chat namespaces."""
@@ -143,6 +161,7 @@ class PineconeHybridStore:
         self.metric = metric
         self.upsert_batch_size = upsert_batch_size
         self._index_host: str | None = None
+        self._index_dimension: int = 0
         self._index_lock = asyncio.Lock()
 
     async def _ensure_index_host(self, dimension: int) -> str:
@@ -172,7 +191,44 @@ class PineconeHybridStore:
                     )
                 desc = await pc.describe_index(self.index_name)
                 self._index_host = desc.host
+                self._index_dimension = int(getattr(desc, "dimension", 0) or dimension)
                 return self._index_host
+
+    async def _get_existing_index_host(self) -> tuple[str | None, int]:
+        if self._index_host is not None and self._index_dimension > 0:
+            return self._index_host, self._index_dimension
+
+        async with self._index_lock:
+            if self._index_host is not None and self._index_dimension > 0:
+                return self._index_host, self._index_dimension
+
+            async with PineconeAsyncio(api_key=self._api_key) as pc:
+                if not await pc.has_index(self.index_name):
+                    return None, 0
+                desc = await pc.describe_index(self.index_name)
+                self._index_host = desc.host
+                self._index_dimension = int(getattr(desc, "dimension", 0) or 0)
+                return self._index_host, self._index_dimension
+
+    @staticmethod
+    def _extract_matches(response: Any) -> list[dict[str, Any]]:
+        matches = (
+            response.get("matches", [])
+            if isinstance(response, dict)
+            else getattr(response, "matches", [])
+        )
+        normalized: list[dict[str, Any]] = []
+        for match in matches:
+            if isinstance(match, dict):
+                match_id = str(match.get("id", ""))
+                score = float(match.get("score", 0.0))
+                metadata = dict(match.get("metadata") or {})
+            else:
+                match_id = str(getattr(match, "id", ""))
+                score = float(getattr(match, "score", 0.0))
+                metadata = dict(getattr(match, "metadata", None) or {})
+            normalized.append({"id": match_id, "score": score, "metadata": metadata})
+        return normalized
 
     async def ensure_collection(self, collection: str, dimension: int) -> None:
         """Ensure the shared serverless Pinecone index exists (namespaces are created on upsert)."""
@@ -263,6 +319,81 @@ class PineconeHybridStore:
             dict(m.get("metadata", {})) if isinstance(m, dict) else dict(getattr(m, "metadata", {}))
             for m in matches
         ]
+
+    async def query_dense(
+        self,
+        *,
+        collection: str,
+        vector: Sequence[float],
+        top_k: int = 20,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Run a dense vector similarity search within a chat namespace."""
+        if not vector or top_k <= 0:
+            return []
+        host, _ = await self._get_existing_index_host()
+        if host is None:
+            return []
+
+        kwargs: dict[str, Any] = {
+            "vector": list(vector),
+            "namespace": collection,
+            "top_k": top_k,
+            "include_metadata": True,
+        }
+        if metadata_filter:
+            kwargs["filter"] = metadata_filter
+
+        async with (
+            PineconeAsyncio(api_key=self._api_key) as pc,
+            pc.IndexAsyncio(host=host) as index,
+        ):
+            res = await index.query(**kwargs)
+        return self._extract_matches(res)
+
+    async def query_sparse(
+        self,
+        *,
+        collection: str,
+        sparse_vector: dict[str, list[Any]],
+        top_k: int = 20,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Run a pure sparse BM25 query within a chat namespace using a zero dense vector."""
+        indices = sparse_vector.get("indices") or []
+        values = sparse_vector.get("values") or []
+        if not indices or not values or top_k <= 0:
+            return []
+        host, dim = await self._get_existing_index_host()
+        if host is None:
+            return []
+
+        async with (
+            PineconeAsyncio(api_key=self._api_key) as pc,
+            pc.IndexAsyncio(host=host) as index,
+        ):
+            if dim <= 0:
+                stats = await index.describe_index_stats()
+                dim = (
+                    int(stats.get("dimension", 0))
+                    if isinstance(stats, dict)
+                    else int(getattr(stats, "dimension", 0))
+                )
+                if dim <= 0:
+                    return []
+                self._index_dimension = dim
+
+            kwargs: dict[str, Any] = {
+                "vector": [0.0] * dim,
+                "sparse_vector": {"indices": list(indices), "values": list(values)},
+                "namespace": collection,
+                "top_k": top_k,
+                "include_metadata": True,
+            }
+            if metadata_filter:
+                kwargs["filter"] = metadata_filter
+            res = await index.query(**kwargs)
+        return self._extract_matches(res)
 
 
 def get_vector_store(settings: Settings | None = None) -> PineconeHybridStore:

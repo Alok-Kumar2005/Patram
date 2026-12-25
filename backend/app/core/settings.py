@@ -62,6 +62,19 @@ class Settings(BaseSettings):
     rerank_monthly_limit: int = 1000
     rerank_cache_max_size: int = 2048
 
+    # Retrieval, Fusion & Abstention
+    retrieve_k: int = 20
+    rerank_top_n: int = 5
+    rrf_k: int = 60
+    retrieval_mode: Literal["dense", "sparse", "hybrid"] = "hybrid"
+    rerank_score_threshold: float = 0.3
+    translate_query_enabled: bool = True
+    visual_check_enabled: bool = False
+    visual_check_weak_score_threshold: float = 0.5
+    visual_check_max_pages: int = 2
+    llm_timeout_seconds: float = 45.0
+    llm_max_retries: int = 3
+
     # Provider API keys (consumed by LiteLLM)
     groq_api_key: str = ""
     gemini_api_key: str = ""
