@@ -1,0 +1,44 @@
+# Large evaluation artifacts (keep indices, not files)
+
+# Cache directory - actual PDFs, images, extracted text
+cache/
+!cache/.gitkeep
+
+# Results - large evaluation outputs
+results/
+!results/.gitkeep
+
+# Downloaded datasets (actual files, not indices)
+datasets/**/*.pdf
+datasets/**/*.json
+datasets/**/*.jsonl
+!datasets/*.py
+!datasets/*.md
+!datasets/config.json
+!datasets/download.py
+
+# Golden set - only commit verified JSONL after review
+golden/**/*.pdf
+golden/**/*.png
+golden/**/*.jpg
+golden/**/*.jpeg
+!golden/.gitkeep
+!golden/*.py
+!golden/*.md
+!golden/golden.jsonl
+!golden/review_tool.py
+!golden/generator.py
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# Development
+.venv/
+.DS_Store
+*.swp
+*.swo
+*~
