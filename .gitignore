@@ -250,3 +250,4 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 AGENTS.md
+docs/

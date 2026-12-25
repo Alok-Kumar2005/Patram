@@ -117,6 +117,13 @@ class Settings(BaseSettings):
     langsmith_project: str = "patram-track2"
     langsmith_endpoint: str = "https://api.smith.langchain.com"
 
+    # Agent & Corrective RAG
+    max_retries: int = 2
+    pass_score: int = 6
+    summarization_trigger_messages: int = 40
+    summarization_trigger_tokens: int = 6000
+    summarization_keep_last: int = 12
+
     @field_validator("fallback_llms", mode="before")
     @classmethod
     def _parse_fallback_llms(cls, value: object) -> list[str]:
