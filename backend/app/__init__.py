@@ -1,0 +1,2 @@
+"""Patram FastAPI application package."""
+

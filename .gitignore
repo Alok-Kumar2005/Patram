@@ -151,6 +151,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -158,6 +160,32 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+
+# PDFs not meant for release (keep only explicitly permitted sample/public fixtures)
+*.pdf
+!docs/*.pdf
+
+# Model weights & checkpoints
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.gguf
+models/
+weights/
+
+# Evaluation cache (large intermediate artifacts)
+eval/cache/*
+!eval/cache/.gitkeep
+
+# Frontend (Next.js)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+frontend/.env*.local
 
 # Conda environments
 conda-meta/
