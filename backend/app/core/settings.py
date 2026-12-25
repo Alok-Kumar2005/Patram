@@ -66,12 +66,34 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     gemini_api_key: str = ""
 
-    # Pinecone (each chat gets its own namespace/index, created only on PDF upload)
+    # Pinecone (each chat gets its own namespace chat_<uuid>, created only on PDF upload)
     pinecone_api_key: str = ""
     pinecone_index_name: str = "patram-pages"
-    pinecone_namespace_prefix: str = "patram_chat"
+    pinecone_namespace_prefix: str = "chat"
     pinecone_cloud: str = "aws"
     pinecone_region: str = "us-east-1"
+    pinecone_metric: Literal["dotproduct", "cosine", "euclidean"] = "dotproduct"
+    pinecone_dimension: int = 0  # 0 = auto-detect from first embedding batch
+    pinecone_upsert_batch_size: int = 100
+
+    # Hybrid sparse BM25 (fastembed)
+    sparse_bm25_model: str = "Qdrant/bm25"
+
+    # PDF Ingestion & Rendering
+    max_pages: int = 50
+    max_upload_mb: int = 25
+    pdf_render_dpi: int = 150
+    preview_jpeg_quality: int = 70
+    preview_max_width: int = 1024
+    parse_format: Literal["markdown", "html", "json"] = "markdown"
+    parse_prompt_version: str = "v1"
+    parse_cache_dir: str = "eval/cache/parses"
+    cropped_parsing_enabled: bool = False
+
+    # Chunking
+    chunk_strategy: Literal["whole_page", "fixed_size", "structure_aware"] = "structure_aware"
+    chunk_size: int = 1000
+    chunk_overlap: int = 150
 
     # Neon Postgres
     database_url: str = ""
