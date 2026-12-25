@@ -124,6 +124,20 @@ class Settings(BaseSettings):
     summarization_trigger_tokens: int = 6000
     summarization_keep_last: int = 12
 
+    # Auth & Security
+    jwt_secret: str = Field(default="")
+    jwt_algorithm: str = "HS256"
+    jwt_expiry_hours: int = 24
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:3000"])
+    
+    # Rate Limiting
+    rate_limit_enabled: bool = True
+    upload_rate_limit: str = "5/minute"
+    chat_rate_limit: str = "30/minute"
+    auth_rate_limit: str = "10/minute"
+    global_daily_page_cap: int = 10000
+    guest_account_prefix: str = "guest_"
+
     @field_validator("fallback_llms", mode="before")
     @classmethod
     def _parse_fallback_llms(cls, value: object) -> list[str]:
@@ -134,6 +148,17 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [str(item).strip() for item in value if str(item).strip()]
         raise ValueError("FALLBACK_LLMS must be a comma-separated string or list of strings.")
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: object) -> list[str]:
+        if value is None or value == "":
+            return ["http://localhost:3000"]
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        return ["http://localhost:3000"]
 
 
 @lru_cache(maxsize=1)

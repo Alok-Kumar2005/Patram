@@ -13,6 +13,7 @@ import httpx
 import pytest
 from PIL import Image, ImageDraw
 
+from backend.app.core.auth import create_access_token
 from backend.app.core.reader.base import (
     DocumentReader,
     ImageInput,
@@ -20,7 +21,7 @@ from backend.app.core.reader.base import (
     ProviderName,
     ReaderResult,
 )
-from backend.app.core.settings import Settings
+from backend.app.core.settings import Settings, get_settings
 from backend.app.db.models import (
     ChatRecord,
     DocumentRecord,
@@ -620,13 +621,20 @@ async def test_parse_cache_disk_and_neon_keying(tmp_path: Path) -> None:
 async def test_upload_two_pdfs_to_one_chat_same_collection(tmp_path: Path) -> None:
     """Done-when test: upload two PDFs to one chat and find both doc_ids with exact pages."""
     app, repo, store, manager, reader = _build_test_app(tmp_path)
-    user_id = str(uuid4())
-    other_user_id = str(uuid4())
+    user_id = UUID(str(uuid4()))
+    other_user_id = UUID(str(uuid4()))
     pdf_one = _make_pdf_bytes(2, label_prefix="DocOne")
     pdf_two = _make_pdf_bytes(3, label_prefix="DocTwo")
 
+    # Create users in repo
+    await repo.ensure_user(user_id)
+    await repo.ensure_user(other_user_id)
+
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        settings = get_settings()
+        auth_header = {"Authorization": f"Bearer {create_access_token(user_id, settings)}"}
+        
         # Unauthenticated request rejected
         no_auth = await client.post("/chats", json={"title": "Nope"})
         assert no_auth.status_code == 401
@@ -635,7 +643,7 @@ async def test_upload_two_pdfs_to_one_chat_same_collection(tmp_path: Path) -> No
         chat_res = await client.post(
             "/chats",
             json={"title": "Multi-Doc Research"},
-            headers={"X-User-Id": user_id},
+            headers=auth_header,
         )
         assert chat_res.status_code == 201
         chat_data = chat_res.json()
@@ -647,7 +655,7 @@ async def test_upload_two_pdfs_to_one_chat_same_collection(tmp_path: Path) -> No
         up1 = await client.post(
             f"/chats/{chat_id}/documents",
             files={"file": ("first.pdf", pdf_one, "application/pdf")},
-            headers={"X-User-Id": user_id},
+            headers=auth_header,
         )
         assert up1.status_code == 202
         doc1 = up1.json()
@@ -658,7 +666,7 @@ async def test_upload_two_pdfs_to_one_chat_same_collection(tmp_path: Path) -> No
         up2 = await client.post(
             f"/chats/{chat_id}/documents",
             files={"file": ("second.pdf", pdf_two, "application/pdf")},
-            headers={"X-User-Id": user_id},
+            headers=auth_header,
         )
         assert up2.status_code == 202
         doc2 = up2.json()
@@ -668,7 +676,7 @@ async def test_upload_two_pdfs_to_one_chat_same_collection(tmp_path: Path) -> No
         dup = await client.post(
             f"/chats/{chat_id}/documents",
             files={"file": ("first_copy.pdf", pdf_one, "application/pdf")},
-            headers={"X-User-Id": user_id},
+            headers=auth_header,
         )
         assert dup.status_code == 200
         assert dup.json()["skipped"] is True
@@ -689,50 +697,52 @@ async def test_upload_two_pdfs_to_one_chat_same_collection(tmp_path: Path) -> No
 
         # Citation JPEG preview works for owner
         preview = await client.get(
-            f"/chats/{chat_id}/documents/{doc1['id']}/pages/1/preview",
-            headers={"X-User-Id": user_id},
+            f"/chats/{chat_id}/documents/{doc1['id']}/pages/1/image",
+            headers=auth_header,
         )
         assert preview.status_code == 200
         assert preview.headers["content-type"] == "image/jpeg"
         assert preview.content.startswith(b"\xff\xd8\xff")
 
         # Tenant isolation: another user cannot read chat, docs, or preview
+        other_auth_header = {"Authorization": f"Bearer {create_access_token(other_user_id, settings)}"}
         forbidden_chat = await client.get(
             f"/chats/{chat_id}",
-            headers={"X-User-Id": other_user_id},
+            headers=other_auth_header,
         )
         assert forbidden_chat.status_code == 404
         forbidden_preview = await client.get(
-            f"/chats/{chat_id}/documents/{doc1['id']}/pages/1/preview",
-            headers={"X-User-Id": other_user_id},
+            f"/chats/{chat_id}/documents/{doc1['id']}/pages/1/image",
+            headers=other_auth_header,
         )
         assert forbidden_preview.status_code == 404
 
-    assert len(await repo.list_documents(UUID(chat_id), UUID(user_id))) == 2
+    assert len(await repo.list_documents(UUID(chat_id) if isinstance(chat_id, str) else chat_id, user_id)) == 2
+
 
 
 async def test_concurrent_uploads_share_one_collection(tmp_path: Path) -> None:
     app, repo, store, manager, _ = _build_test_app(tmp_path)
-    user_id = str(uuid4())
+    user_id = UUID(str(uuid4()))
     pdf_a = _make_pdf_bytes(1, label_prefix="Alpha")
     pdf_b = _make_pdf_bytes(1, label_prefix="Beta")
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         chat_id = (
-            await client.post("/chats", json={}, headers={"X-User-Id": user_id})
+            await client.post("/chats", json={}, headers={"Authorization": f"Bearer {create_access_token(user_id, get_settings())}"})
         ).json()["id"]
 
         res_a, res_b = await asyncio.gather(
             client.post(
                 f"/chats/{chat_id}/documents",
                 files={"file": ("a.pdf", pdf_a, "application/pdf")},
-                headers={"X-User-Id": user_id},
+                headers={"Authorization": f"Bearer {create_access_token(user_id, get_settings())}"},
             ),
             client.post(
                 f"/chats/{chat_id}/documents",
                 files={"file": ("b.pdf", pdf_b, "application/pdf")},
-                headers={"X-User-Id": user_id},
+                headers={"Authorization": f"Bearer {create_access_token(user_id, get_settings())}"},
             ),
         )
         assert res_a.status_code == 202
@@ -742,7 +752,10 @@ async def test_concurrent_uploads_share_one_collection(tmp_path: Path) -> None:
         await manager.wait_for(UUID(res_a.json()["id"]))
         await manager.wait_for(UUID(res_b.json()["id"]))
         assert len(store.namespaces) == 1
-        assert (await repo.get_chat(UUID(chat_id), UUID(user_id))).retrieval_id == f"chat_{chat_id}"
+        chat_uuid = UUID(chat_id) if isinstance(chat_id, str) else chat_id
+        user_uuid = user_id  # user_id is already a UUID
+        assert (await repo.get_chat(chat_uuid, user_uuid)).retrieval_id == f"chat_{chat_id}"
+
 
 
 async def test_reader_provider_mismatch_rejected(tmp_path: Path) -> None:
@@ -759,29 +772,32 @@ async def test_reader_provider_mismatch_rejected(tmp_path: Path) -> None:
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        settings = get_settings()
+        auth_header = {"Authorization": f"Bearer {create_access_token(user_id, settings)}"}
         res = await client.post(
             f"/chats/{chat.id}/documents",
             files={"file": ("mix.pdf", _make_pdf_bytes(1), "application/pdf")},
-            headers={"X-User-Id": str(user_id)},
+            headers=auth_header,
         )
     assert res.status_code == 409
+
 
 
 async def test_single_page_failure_does_not_fail_document(tmp_path: Path) -> None:
     failing_reader = FakeReader(fail_on_calls={2})
     app, repo, store, manager, _ = _build_test_app(tmp_path, reader=failing_reader)
-    user_id = str(uuid4())
+    user_id = UUID(str(uuid4()))
     pdf_bytes = _make_pdf_bytes(3, label_prefix="Partial")
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         chat_id = (
-            await client.post("/chats", json={}, headers={"X-User-Id": user_id})
+            await client.post("/chats", json={}, headers={"Authorization": f"Bearer {create_access_token(user_id, get_settings())}"})
         ).json()["id"]
         up = await client.post(
             f"/chats/{chat_id}/documents",
             files={"file": ("partial.pdf", pdf_bytes, "application/pdf")},
-            headers={"X-User-Id": user_id},
+            headers={"Authorization": f"Bearer {create_access_token(user_id, get_settings())}"},
         )
         doc_id = UUID(up.json()["id"])
         final = await manager.wait_for(doc_id)
@@ -795,8 +811,9 @@ async def test_single_page_failure_does_not_fail_document(tmp_path: Path) -> Non
 
     stored = await store.list_by_doc_id(collection=f"chat_{chat_id}", doc_id=str(doc_id))
     assert {m["page_number"] for m in stored} == {1, 3}
-    page_2 = await repo.get_page(doc_id, UUID(user_id), 2)
+    page_2 = await repo.get_page(doc_id, user_id, 2)
     assert page_2 is not None and page_2.status == "failed"
+
 
 
 async def test_cropped_parsing_adds_extra_table_chunks(tmp_path: Path) -> None:
@@ -806,16 +823,16 @@ async def test_cropped_parsing_adds_extra_table_chunks(tmp_path: Path) -> None:
         reader=reader,
         cropped_parsing_enabled=True,
     )
-    user_id = str(uuid4())
+    user_id = UUID(str(uuid4()))
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         chat_id = (
-            await client.post("/chats", json={}, headers={"X-User-Id": user_id})
+            await client.post("/chats", json={}, headers={"Authorization": f"Bearer {create_access_token(user_id, get_settings())}"})
         ).json()["id"]
         up = await client.post(
             f"/chats/{chat_id}/documents",
             files={"file": ("tables.pdf", _make_pdf_bytes(1), "application/pdf")},
-            headers={"X-User-Id": user_id},
+            headers={"Authorization": f"Bearer {create_access_token(user_id, get_settings())}"},
         )
         doc_id = UUID(up.json()["id"])
         await manager.wait_for(doc_id)
@@ -823,6 +840,7 @@ async def test_cropped_parsing_adds_extra_table_chunks(tmp_path: Path) -> None:
     stored = await store.list_by_doc_id(collection=f"chat_{chat_id}", doc_id=str(doc_id))
     assert reader.region_calls == 1
     assert any(m["element_type"] == "cropped_table" for m in stored)
+
 
 
 async def test_recover_stuck_jobs_and_retry(tmp_path: Path) -> None:
@@ -859,9 +877,11 @@ async def test_recover_stuck_jobs_and_retry(tmp_path: Path) -> None:
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        settings = get_settings()
+        auth_header = {"Authorization": f"Bearer {create_access_token(user_id, settings)}"}
         retry_res = await client.post(
             f"/chats/{chat.id}/documents/{doc.id}/retry",
-            headers={"X-User-Id": str(user_id)},
+            headers=auth_header,
         )
         assert retry_res.status_code == 202
         final = await manager.wait_for(doc.id)
@@ -869,4 +889,7 @@ async def test_recover_stuck_jobs_and_retry(tmp_path: Path) -> None:
     assert final is not None and final.status == "completed"
     stored = await store.list_by_doc_id(collection=chat.retrieval_id, doc_id=str(doc.id))
     assert {m["page_number"] for m in stored} == {1}
+
+
+
 

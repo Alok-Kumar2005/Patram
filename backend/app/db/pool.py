@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
@@ -11,6 +12,7 @@ from backend.app.core.settings import Settings, get_settings
 logger = get_logger(__name__)
 
 _pool: AsyncConnectionPool | None = None
+_checkpointer: AsyncPostgresSaver | None = None
 
 
 async def init_pool(
@@ -52,9 +54,31 @@ def get_pool() -> AsyncConnectionPool:
 
 async def close_pool() -> None:
     """Close the global connection pool if open."""
-    global _pool
+    global _pool, _checkpointer
+    if _checkpointer is not None:
+        # AsyncPostgresSaver doesn't require explicit close
+        _checkpointer = None
     if _pool is not None and not _pool.closed:
         await _pool.close()
         logger.info("postgres_pool_closed")
     _pool = None
 
+
+
+async def get_checkpoint_saver() -> AsyncPostgresSaver | None:
+    """Return or create the global AsyncPostgresSaver for LangGraph checkpointing."""
+    global _checkpointer
+    if _checkpointer is not None:
+        return _checkpointer
+
+    if _pool is None or _pool.closed:
+        return None
+
+    cfg = get_settings()
+    if not cfg.database_url:
+        return None
+
+    _checkpointer = AsyncPostgresSaver.from_conn_string(cfg.database_url)
+    await _checkpointer.setup()
+    logger.info("checkpoint_saver_initialized")
+    return _checkpointer

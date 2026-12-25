@@ -18,6 +18,8 @@ class UserRecord(BaseModel):
 
     id: UUID
     email: str
+    password_hash: str | None = None
+    is_guest: bool = False
     created_at: datetime
 
 

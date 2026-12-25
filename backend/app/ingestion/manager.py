@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from pathlib import Path
 from uuid import UUID
 
 from backend.app.core.logging import get_logger
-from backend.app.db.models import ChatRecord, DocumentRecord
+from backend.app.core.reader.base import ParseFormat
+from backend.app.db.models import ChatRecord, DocumentRecord, DocumentStatus
 from backend.app.ingestion.pipeline import IngestionDependencies, ingest_document
 from backend.app.retrieval.pinecone_store import format_chat_namespace
 
@@ -66,6 +68,84 @@ class IngestionManager:
                 path.unlink()
 
         await asyncio.to_thread(_remove)
+
+    async def submit_document(
+        self,
+        *,
+        chat_id: UUID,
+        user_id: UUID,
+        filename: str,
+        pdf_bytes: bytes,
+    ) -> UUID:
+        """
+        Upload a document to a chat. Validates PDF, checks for duplicates, creates Document record,
+        schedules background ingestion task, and returns immediately with document_id.
+        
+        Returns:
+            document_id (UUID): The ID of the created or deduplicated document.
+        
+        Raises:
+            HTTPException: If file is invalid or duplicate handling fails.
+        """
+        from backend.app.ingestion.pdf import validate_pdf
+        
+        # Validate PDF
+        page_count = await validate_pdf(pdf_bytes, filename=filename, content_type="application/pdf")
+        
+        # Compute file SHA256
+        file_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+        
+        # Check if file already uploaded to this chat
+        existing = await self._deps.repository.get_document_by_sha256(
+            chat_id=chat_id,
+            user_id=user_id,
+            file_sha256=file_sha256,
+        )
+        if existing:
+            return existing.id
+        
+        # Ensure chat has a collection assigned
+        settings = self._deps.settings
+        reader = self._deps.reader
+        chat = await self.ensure_chat_collection(
+            chat_id=chat_id,
+            user_id=user_id,
+            reader_provider=reader.provider,
+            reader_model=reader.model,
+        )
+        collection = chat.retrieval_id
+        
+        # Create Document record
+        document = await self._deps.repository.create_document(
+            chat_id=chat_id,
+            user_id=user_id,
+            filename=filename,
+            file_sha256=file_sha256,
+            file_size_bytes=len(pdf_bytes),
+            page_count=page_count,
+            reader_provider=reader.provider,
+            reader_model=reader.model,
+            parse_format="markdown",
+            chunk_strategy=settings.chunk_strategy,
+            dpi=settings.pdf_render_dpi,
+        )
+        
+        # Schedule background ingestion task
+        self.schedule(
+            document=document,
+            collection=collection,
+            pdf_bytes=pdf_bytes,
+        )
+        
+        logger.info(
+            "document_scheduled_for_ingestion",
+            document_id=str(document.id),
+            chat_id=str(chat_id),
+            user_id=str(user_id),
+            filename=filename,
+        )
+        
+        return document.id
 
     async def ensure_chat_collection(
         self,

@@ -5,32 +5,43 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from backend.app.core.auth import decode_access_token
+from backend.app.core.settings import get_settings
 from backend.app.db.repository import StoreRepository
 from backend.app.ingestion.manager import IngestionManager
 
+security = HTTPBearer(auto_error=False)
+
 
 async def get_current_user_id(
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)] = None,
 ) -> UUID:
-    """Resolve authenticated user UUID from request header.
+    """Resolve authenticated user UUID from Bearer token JWT.
 
     Enforces auth presence on user-facing routes so no unauthenticated request
-    can access chats or documents. Replace with verified JWT claims in auth milestone.
+    can access chats or documents.
     """
-    if not x_user_id:
+    settings = get_settings()
+    if not credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing X-User-Id authentication header.",
+            detail="Missing authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-    try:
-        return UUID(x_user_id)
-    except ValueError as exc:
+
+    user_id = decode_access_token(credentials.credentials, settings)
+    if user_id is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid X-User-Id header; expected UUID.",
-        ) from exc
+            detail="Invalid or expired token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return user_id
 
 
 def get_repository(request: Request) -> StoreRepository:

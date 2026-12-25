@@ -25,8 +25,24 @@ class StoreRepository(Protocol):
     """Async persistence contract with strict user ownership checks."""
 
     async def ensure_user(self, user_id: UUID, email: str | None = None) -> UserRecord: ...
+    
+    async def create_user(self, email: str, password_hash: str, is_guest: bool = False) -> UserRecord: ...
+    
+    async def get_user_by_email(self, email: str) -> UserRecord | None: ...
+    
+    async def get_user_by_id(self, user_id: UUID) -> UserRecord | None: ...
+    
+    async def delete_user(self, user_id: UUID) -> bool: ...
 
     async def create_chat(self, user_id: UUID, title: str | None = None) -> ChatRecord: ...
+
+    async def get_chat(self, chat_id: UUID, user_id: UUID) -> ChatRecord | None: ...
+
+    async def list_chats(self, user_id: UUID) -> list[ChatRecord]: ...
+    
+    async def update_chat_title(self, chat_id: UUID, user_id: UUID, title: str) -> ChatRecord | None: ...
+    
+    async def delete_chat(self, chat_id: UUID, user_id: UUID) -> bool: ...
 
     async def get_chat(self, chat_id: UUID, user_id: UUID) -> ChatRecord | None: ...
 
@@ -148,16 +164,58 @@ class PostgresRepository:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
-                    INSERT INTO users (id, email)
-                    VALUES (%s, %s)
+                    INSERT INTO users (id, email, password_hash, is_guest)
+                    VALUES (%s, %s, NULL, FALSE)
                     ON CONFLICT (id) DO UPDATE SET id = EXCLUDED.id
-                    RETURNING id, email, created_at;
+                    RETURNING id, email, password_hash, is_guest, created_at;
                     """,
                     (user_id, resolved_email),
                 )
                 row = await cur.fetchone()
             await conn.commit()
         return UserRecord.model_validate(row)
+
+    async def create_user(self, email: str, password_hash: str, is_guest: bool = False) -> UserRecord:
+        user_id = uuid4()
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    INSERT INTO users (id, email, password_hash, is_guest)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id, email, password_hash, is_guest, created_at;
+                    """,
+                    (user_id, email, password_hash, is_guest),
+                )
+                row = await cur.fetchone()
+            await conn.commit()
+        return UserRecord.model_validate(row)
+
+    async def get_user_by_email(self, email: str) -> UserRecord | None:
+        async with self._pool.connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT id, email, password_hash, is_guest, created_at FROM users WHERE email = %s;",
+                (email,),
+            )
+            row = await cur.fetchone()
+        return UserRecord.model_validate(row) if row else None
+
+    async def get_user_by_id(self, user_id: UUID) -> UserRecord | None:
+        async with self._pool.connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT id, email, password_hash, is_guest, created_at FROM users WHERE id = %s;",
+                (user_id,),
+            )
+            row = await cur.fetchone()
+        return UserRecord.model_validate(row) if row else None
+
+    async def delete_user(self, user_id: UUID) -> bool:
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("DELETE FROM users WHERE id = %s;", (user_id,))
+                deleted = (cur.rowcount or 0) > 0
+            await conn.commit()
+        return deleted
 
     async def create_chat(self, user_id: UUID, title: str | None = None) -> ChatRecord:
         chat_id = uuid4()
@@ -204,6 +262,35 @@ class PostgresRepository:
             )
             rows = await cur.fetchall()
         return [ChatRecord.model_validate(row) for row in rows]
+
+    async def update_chat_title(self, chat_id: UUID, user_id: UUID, title: str) -> ChatRecord | None:
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    UPDATE chats
+                    SET title = %s, updated_at = NOW()
+                    WHERE id = %s AND user_id = %s
+                    RETURNING id, user_id, title, retrieval_id,
+                              reader_provider, reader_model, created_at, updated_at;
+                    """,
+                    (title, chat_id, user_id),
+                )
+                row = await cur.fetchone()
+            await conn.commit()
+        return ChatRecord.model_validate(row) if row else None
+
+    async def delete_chat(self, chat_id: UUID, user_id: UUID) -> bool:
+        """Delete chat and all dependent documents, pages, messages (cascade)."""
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "DELETE FROM chats WHERE id = %s AND user_id = %s;",
+                    (chat_id, user_id),
+                )
+                deleted = (cur.rowcount or 0) > 0
+            await conn.commit()
+        return deleted
 
     async def assign_chat_retrieval_id(
         self,

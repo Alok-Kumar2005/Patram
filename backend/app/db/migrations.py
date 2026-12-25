@@ -20,6 +20,8 @@ MIGRATIONS: tuple[tuple[str, str], ...] = (
         CREATE TABLE IF NOT EXISTS users (
             id UUID PRIMARY KEY,
             email TEXT UNIQUE NOT NULL,
+            password_hash TEXT NULL,
+            is_guest BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
 
