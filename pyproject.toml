@@ -21,6 +21,8 @@ dependencies = [
     "langchain-pinecone==0.3.0",
     "pinecone==8.1.2",
     "psycopg[binary,pool]==3.3.11",
+    "langchain-cohere>=0.6.0",
+    "pillow>=13.0.0",
 ]
 
 [project.optional-dependencies]

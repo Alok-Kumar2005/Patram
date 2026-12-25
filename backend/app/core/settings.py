@@ -25,10 +25,16 @@ class Settings(BaseSettings):
     port: int = 8000
 
     # Document Reader (Patram 1.5 in submitted product & final evals; Gemini dev-only)
-    reader: Literal["patram", "gemini", "modal"] = "gemini"
-    patram_api_base_url: str = ""
+    reader: Literal["gemini", "patram_api", "patram_modal"] = "gemini"
+    patram_api_url: str = ""
+    patram_api_base_url: str = ""  # Legacy alias fallback for PATRAM_API_URL
     patram_api_key: str = ""
     modal_reader_url: str = ""
+
+    # Reader client limits
+    reader_timeout_seconds: float = 60.0
+    reader_max_retries: int = 3
+    reader_max_concurrency: int = 4
 
     # LiteLLM Model Routing (ALL LLM / vision / embedding calls go through LiteLLM)
     primary_llm: str = Field(default="")
@@ -36,6 +42,25 @@ class Settings(BaseSettings):
     judge_llm: str = Field(default="")
     vision_llm: str = Field(default="")
     embed_model: str = Field(default="")
+
+    # Embedding client limits (Gemini free tier: 100 RPM, 30k TPM)
+    embed_timeout_seconds: float = 30.0
+    embed_max_retries: int = 4
+    embed_max_concurrency: int = 4
+    embed_batch_size: int = 64
+    embed_rpm: int = 90
+    embed_tpm: int = 25000
+
+    # Cohere Rerank (via langchain-cohere, NOT LiteLLM; trial: 10 RPM, 1,000/month)
+    cohere_api_key: str = ""
+    cohere_rerank_model: str = "rerank-v5.0-pro"
+    rerank_enabled: bool = True
+    rerank_timeout_seconds: float = 30.0
+    rerank_max_retries: int = 3
+    rerank_max_concurrency: int = 2
+    rerank_rpm: int = 10
+    rerank_monthly_limit: int = 1000
+    rerank_cache_max_size: int = 2048
 
     # Provider API keys (consumed by LiteLLM)
     groq_api_key: str = ""
